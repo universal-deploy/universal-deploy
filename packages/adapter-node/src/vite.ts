@@ -9,6 +9,7 @@ import {
   type Environment,
   normalizePath,
   type Plugin,
+  type Rollup,
 } from "vite";
 import {
   collectRelativeFiles,
@@ -71,11 +72,38 @@ export function node(options?: {
   precompress?: boolean | PrecompressOptions;
 }): Plugin[] {
   const precompress = resolvePrecompress(options?.precompress);
+  let clientImmutable: { dir: string; files: string[] } | undefined;
   return [
     // Resolves virtual:ud:node-entry to its node runtime id
     {
       name: "ud:node:entry",
       apply: "build",
+      // Share the client output metadata with the server build.
+      sharedDuringBuild: true,
+
+      writeBundle({ dir }, bundle) {
+        if (this.environment.config.consumer !== "client" || !dir) return;
+        clientImmutable = { dir: resolve(dir), files: immutableFiles(bundle, ["chunk", "asset"]) };
+      },
+
+      // `post`, so server assets other plugins emit in `generateBundle` are included.
+      generateBundle: {
+        order: "post",
+        handler(_outputOptions, bundle) {
+          if (this.environment.config.consumer !== "server") return;
+          // Vike moves server-only assets into the client directory under the same name.
+          const files =
+            clientImmutable && clientImmutable.dir === resolveStaticDir(this.environment, options?.static)
+              ? [...clientImmutable.files, ...immutableFiles(bundle, ["asset"])]
+              : [];
+          const metadata = JSON.stringify(files);
+          for (const output of Object.values(bundle)) {
+            if (output.type === "chunk" && output.code.includes("__UD_IMMUTABLE__")) {
+              output.code = output.code.replaceAll("__UD_IMMUTABLE__", () => metadata);
+            }
+          }
+        },
+      },
 
       resolveId: {
         filter: {
@@ -205,6 +233,13 @@ export function node(options?: {
       },
     },
   ];
+}
+
+// Rolldown exposes `immutable` starting in 1.4 (Vite 8.4.2).
+function immutableFiles(bundle: Rollup.OutputBundle, types: ("chunk" | "asset")[]): string[] {
+  return Object.values(bundle)
+    .filter((output) => types.includes(output.type) && (output as { immutable?: boolean }).immutable === true)
+    .map((output) => output.fileName);
 }
 
 /** Emits `.br`/`.gz` variants of the static assets at build time. `node()` includes it; add

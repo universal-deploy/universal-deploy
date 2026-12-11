@@ -29,6 +29,8 @@ async function startServer() {
     runtimeStatic,
     // @ts-expect-error replaced by node plugin
     encodings: __UD_ENCODINGS__,
+    // @ts-expect-error replaced by node plugin
+    immutableFiles: __UD_IMMUTABLE__,
   });
 
   // srvx 0.12 renamed `serveStatic` to `staticMiddleware` (same options shape).
@@ -39,14 +41,17 @@ async function startServer() {
     serveStatic?: (options: ResolvedStaticOptions) => ServerMiddleware;
   };
   const createStatic = staticMod.staticMiddleware ?? staticMod.serveStatic;
+  let staticMiddleware: ServerMiddleware | undefined;
+  if (staticOptions && createStatic) {
+    const { immutableFiles, ...srvxOptions } = staticOptions;
+    staticMiddleware = createStatic(srvxOptions);
+    if (immutableFiles) staticMiddleware = cacheImmutable(staticMiddleware, immutableFiles);
+  }
 
   server = serveSrvx({
     ...userServerEntry,
     gracefulShutdown: userServerEntry.gracefulShutdown ?? false,
-    middleware: [
-      ...(userServerEntry.middleware ?? []),
-      ...(staticOptions && createStatic ? [createStatic(staticOptions)] : []),
-    ],
+    middleware: [...(userServerEntry.middleware ?? []), ...(staticMiddleware ? [staticMiddleware] : [])],
     manual: true,
   });
 
@@ -56,6 +61,27 @@ async function startServer() {
   await server.ready();
 
   await userServerEntry.onReady?.(server);
+}
+
+function cacheImmutable(serveStatic: ServerMiddleware, files: Set<string>): ServerMiddleware {
+  return async (req, next) => {
+    let passedOn = false;
+    const response = await serveStatic(req, () => {
+      passedOn = true;
+      return next();
+    });
+    if (passedOn || response.status >= 400) return response;
+    let path: string;
+    try {
+      path = decodeURI(new URL(req.url).pathname.slice(1));
+    } catch {
+      return response;
+    }
+    if (files.has(path)) {
+      response.headers.set("Cache-Control", "public, max-age=31536000, immutable");
+    }
+    return response;
+  };
 }
 
 function assertFetchable(mod: unknown, id: string): Fetchable {
