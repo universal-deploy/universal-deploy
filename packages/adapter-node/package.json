@@ -16,7 +16,6 @@
     "test:types": "tsc --noEmit"
   },
   "dependencies": {
-    "@jridgewell/remapping": "^2.3.5",
     "@universal-deploy/store": "workspace:^",
     "magic-string": "^0.30.21",
     "srvx": "^1.0.5"

@@ -1,6 +1,5 @@
 import { builtinModules, createRequire } from "node:module";
 import { isAbsolute, relative, resolve } from "node:path";
-import remapping from "@jridgewell/remapping";
 import MagicString from "magic-string";
 import {
   type BuildEnvironmentOptions,
@@ -74,7 +73,6 @@ export function node(options?: {
 }): Plugin[] {
   const precompress = resolvePrecompress(options?.precompress);
   const clientImmutable = new Map<string, Set<string>>();
-  const buildingClients = new WeakSet<Environment>();
   return [
     // Resolves virtual:ud:node-entry to its node runtime id
     {
@@ -83,23 +81,12 @@ export function node(options?: {
       // Share the client output metadata with the server build.
       sharedDuringBuild: true,
 
-      buildStart() {
-        // Rolldown calls buildStart for each output of the same Vite build.
-        if (this.environment.config.consumer !== "client" || buildingClients.has(this.environment)) return;
-        buildingClients.add(this.environment);
-        clientImmutable.clear();
-      },
-
       writeBundle({ dir }, bundle) {
         if (this.environment.config.consumer !== "client" || !dir) return;
         const outDir = resolve(dir);
         const files = clientImmutable.get(outDir) ?? new Set<string>();
         for (const file of immutableFiles(bundle, ["chunk", "asset"])) files.add(file);
         clientImmutable.set(outDir, files);
-      },
-
-      closeBundle() {
-        if (this.environment.config.consumer === "client") buildingClients.delete(this.environment);
       },
 
       // `post`, so server assets other plugins emit in `generateBundle` are included.
@@ -114,7 +101,9 @@ export function node(options?: {
           const metadata = JSON.stringify(clientFiles ? [...clientFiles, ...immutableFiles(bundle, ["asset"])] : []);
           for (const output of Object.values(bundle)) {
             if (output.type === "chunk" && output.code.includes("__UD_IMMUTABLE__")) {
-              replaceImmutable(output, bundle, metadata);
+              // The placeholder ends its line in the printed chunk and the JSON has no newline,
+              // so no mapped position moves and the chunk's source map stays valid.
+              output.code = output.code.replaceAll("__UD_IMMUTABLE__", () => metadata);
             }
           }
         },
@@ -248,26 +237,6 @@ export function node(options?: {
       },
     },
   ];
-}
-
-function replaceImmutable(output: Rollup.OutputChunk, bundle: Rollup.OutputBundle, metadata: string) {
-  const s = new MagicString(output.code);
-  s.replace(/__UD_IMMUTABLE__/g, () => metadata);
-  output.code = s.toString();
-  const map = output.map;
-  if (!map) return;
-
-  const editMap = { ...s.generateMap({ hires: true }), version: 3 as const };
-  const updated = remapping([editMap, { ...map, version: 3 }], () => null);
-  output.map = Object.assign(map, updated, { file: map.file });
-
-  // The bundler adds the map asset or inline comment before generateBundle.
-  const asset = output.sourcemapFileName ? bundle[output.sourcemapFileName] : undefined;
-  if (asset?.type === "asset") asset.source = map.toString();
-  else {
-    const inlineMap = /^([\s\S]*\n\/\/# sourceMappingURL=)data:[^\r\n]+/;
-    output.code = output.code.replace(inlineMap, (_match, prefix) => prefix + map.toUrl());
-  }
 }
 
 // Rolldown exposes `immutable` starting in 1.4 (Vite 8.4.2).
