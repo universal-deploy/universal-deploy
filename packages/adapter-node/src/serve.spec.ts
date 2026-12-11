@@ -192,9 +192,8 @@ it.each([true, false])("serves static files (immutable flag present = %s)", asyn
       const chunk = Object.values(bundle).find((output) => output.type === "chunk" && output.isEntry);
       if (!chunk) throw new Error("Missing client chunk");
       clientFile = chunk.fileName;
-      // The locked Rolldown predates `immutable`, so set it where the adapter reads it.
-      if (immutable) Object.assign(chunk, { immutable: true });
-      else delete (chunk as { immutable?: boolean }).immutable;
+      // Simulate a bundler that predates the flag.
+      if (!immutable) delete (chunk as { immutable?: boolean }).immutable;
     }
     if (typeof writeBundle === "function") return writeBundle.call(this, options, bundle);
   };
@@ -213,7 +212,7 @@ it.each([true, false])("serves static files (immutable flag present = %s)", asyn
   const args = [join(root, "dist/server/index.js"), `/${clientFile}`, "/robots.txt", "/"];
   const { stdout } = await execFileAsync(process.execPath, args, { timeout: 4_000 });
   expect(JSON.parse(stdout)).toEqual([
-    [200, immutable ? "public, max-age=31536000, immutable" : null],
+    [200, immutable ? "max-age=31536000, immutable" : null],
     [200, null],
     [200, null],
   ]);

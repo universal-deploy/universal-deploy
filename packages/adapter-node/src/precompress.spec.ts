@@ -327,6 +327,17 @@ describe("lookup is enabled only for the reconciled directory", () => {
     expect(options?.encodings).toEqual(encodings);
   });
 
+  it("a different runtime directory drops the immutable file list", () => {
+    const options = resolveStaticOptions({
+      entryDir,
+      bakedStatic: "../client",
+      runtimeStatic: "../other",
+      encodings,
+      immutableFiles: ["assets/index-abc123.js"],
+    });
+    expect(options).toEqual({ dir: resolve(entryDir, "../other") });
+  });
+
   it("a disabled lookup serves the identity, not a planted stale variant", async () => {
     const stale = `export const stale = ${JSON.stringify("STALE".repeat(400))};\n`;
     await writeFile(join(dir, "app.js"), COMPRESSIBLE);

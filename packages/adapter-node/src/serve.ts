@@ -2,7 +2,8 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Fetchable } from "@universal-deploy/store";
 import { type FetchHandler, type Server, type ServerMiddleware, serve as serveSrvx } from "srvx";
-import { type ResolvedStaticOptions, resolveStaticOptions } from "./static-options.js";
+import type { StaticMiddlewareOptions } from "srvx/static";
+import { resolveStaticOptions } from "./static-options.js";
 
 let server: Server | undefined;
 
@@ -37,15 +38,27 @@ async function startServer() {
   // Support both so the built server works against srvx 0.11 and 0.12+ alike. Only one
   // name exists in the installed srvx's types, hence the cast to a both-optional shape.
   const staticMod = (await import("srvx/static")) as unknown as {
-    staticMiddleware?: (options: ResolvedStaticOptions) => ServerMiddleware;
-    serveStatic?: (options: ResolvedStaticOptions) => ServerMiddleware;
+    staticMiddleware?: (options: StaticMiddlewareOptions) => ServerMiddleware;
+    serveStatic?: (options: StaticMiddlewareOptions) => ServerMiddleware;
   };
   const createStatic = staticMod.staticMiddleware ?? staticMod.serveStatic;
   let staticMiddleware: ServerMiddleware | undefined;
   if (staticOptions && createStatic) {
     const { immutableFiles, ...srvxOptions } = staticOptions;
-    staticMiddleware = createStatic(srvxOptions);
-    if (immutableFiles) staticMiddleware = cacheImmutable(staticMiddleware, immutableFiles);
+    const plain = createStatic(srvxOptions);
+    staticMiddleware = plain;
+    if (immutableFiles) {
+      const hashed = createStatic({ ...srvxOptions, maxAge: 31536000, immutable: true });
+      staticMiddleware = (req, next) => {
+        let pathname: string;
+        try {
+          pathname = decodeURI(new URL(req.url).pathname.slice(1));
+        } catch {
+          return plain(req, next);
+        }
+        return (immutableFiles.has(pathname) ? hashed : plain)(req, next);
+      };
+    }
   }
 
   server = serveSrvx({
@@ -61,27 +74,6 @@ async function startServer() {
   await server.ready();
 
   await userServerEntry.onReady?.(server);
-}
-
-function cacheImmutable(serveStatic: ServerMiddleware, files: Set<string>): ServerMiddleware {
-  return async (req, next) => {
-    let passedOn = false;
-    const response = await serveStatic(req, () => {
-      passedOn = true;
-      return next();
-    });
-    if (passedOn || response.status >= 400) return response;
-    let path: string;
-    try {
-      path = decodeURI(new URL(req.url).pathname.slice(1));
-    } catch {
-      return response;
-    }
-    if (files.has(path)) {
-      response.headers.set("Cache-Control", "public, max-age=31536000, immutable");
-    }
-    return response;
-  };
 }
 
 function assertFetchable(mod: unknown, id: string): Fetchable {
