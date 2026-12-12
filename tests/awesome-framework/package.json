@@ -17,7 +17,7 @@
     "@universal-deploy/vite": "workspace:^",
     "tsdown": "^0.22.14",
     "typescript": "^7.0.2",
-    "vite": "^8.2.0"
+    "vite": "^8.4.2"
   },
   "peerDependencies": {
     "@universal-middleware/core": "^0.7.0",

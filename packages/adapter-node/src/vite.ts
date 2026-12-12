@@ -9,6 +9,7 @@ import {
   type Environment,
   normalizePath,
   type Plugin,
+  type Rollup,
 } from "vite";
 import {
   collectRelativeFiles,
@@ -71,11 +72,42 @@ export function node(options?: {
   precompress?: boolean | PrecompressOptions;
 }): Plugin[] {
   const precompress = resolvePrecompress(options?.precompress);
+  const clientImmutable = new Map<string, Set<string>>();
   return [
     // Resolves virtual:ud:node-entry to its node runtime id
     {
       name: "ud:node:entry",
       apply: "build",
+      // Share the client output metadata with the server build.
+      sharedDuringBuild: true,
+
+      writeBundle({ dir }, bundle) {
+        if (this.environment.config.consumer !== "client" || !dir) return;
+        const outDir = resolve(dir);
+        const files = clientImmutable.get(outDir) ?? new Set<string>();
+        for (const file of immutableFiles(bundle, ["chunk", "asset"])) files.add(file);
+        clientImmutable.set(outDir, files);
+      },
+
+      // `post`, so server assets other plugins emit in `generateBundle` are included.
+      generateBundle: {
+        order: "post",
+        handler(_outputOptions, bundle) {
+          if (this.environment.config.consumer !== "server") return;
+          const dir = resolveStaticDir(this.environment, options?.static);
+          // A server build before the client build has no file list yet.
+          const clientFiles = dir ? clientImmutable.get(dir) : undefined;
+          // Frameworks can copy server assets into the client directory under their emitted names.
+          const metadata = JSON.stringify(clientFiles ? [...clientFiles, ...immutableFiles(bundle, ["asset"])] : []);
+          for (const output of Object.values(bundle)) {
+            if (output.type === "chunk" && output.code.includes("__UD_IMMUTABLE__")) {
+              // The placeholder ends its line in the printed chunk and the JSON has no newline,
+              // so no mapped position moves and the chunk's source map stays valid.
+              output.code = output.code.replaceAll("__UD_IMMUTABLE__", () => metadata);
+            }
+          }
+        },
+      },
 
       resolveId: {
         filter: {
@@ -205,6 +237,13 @@ export function node(options?: {
       },
     },
   ];
+}
+
+// Rolldown exposes `immutable` starting in 1.4 (Vite 8.4.2).
+function immutableFiles(bundle: Rollup.OutputBundle, types: ("chunk" | "asset")[]): string[] {
+  return Object.values(bundle)
+    .filter((output) => types.includes(output.type) && (output as { immutable?: boolean }).immutable === true)
+    .map((output) => output.fileName);
 }
 
 /** Emits `.br`/`.gz` variants of the static assets at build time. `node()` includes it; add

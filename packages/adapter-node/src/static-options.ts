@@ -11,22 +11,29 @@ export interface StaticOptionsInput {
   runtimeStatic: string | boolean | undefined;
   /** `__UD_ENCODINGS__`: the variant suffixes this build emitted, or `false`. */
   encodings: Record<string, string> | false;
+  /** `__UD_IMMUTABLE__`: the output files marked as content-hashed. */
+  immutableFiles?: string[];
 }
 
 export interface ResolvedStaticOptions {
   dir: string;
   encodings?: Record<string, string>;
+  immutableFiles?: Set<string>;
 }
 
-/** Whether to serve static files, from where, and whether variants may be looked up. */
+/** Whether to serve static files, from where, and which build metadata applies to them. */
 export function resolveStaticOptions(input: StaticOptionsInput): ResolvedStaticOptions | undefined {
-  const { entryDir, bakedStatic, runtimeStatic, encodings } = input;
+  const { entryDir, bakedStatic, runtimeStatic, encodings, immutableFiles } = input;
 
   const dir = servedDir(entryDir, bakedStatic, runtimeStatic);
   if (dir === undefined) return undefined;
 
-  const serveVariants = encodings && servesThisBuildsOutput(entryDir, bakedStatic, dir);
-  return serveVariants ? { dir, encodings } : { dir };
+  if (!servesThisBuildsOutput(entryDir, bakedStatic, dir)) return { dir };
+  return {
+    dir,
+    ...(encodings ? { encodings } : {}),
+    ...(immutableFiles?.length ? { immutableFiles: new Set(immutableFiles) } : {}),
+  };
 }
 
 /** Absolute directory to serve, or `undefined` when static serving is off. The server
@@ -37,8 +44,8 @@ function servedDir(entryDir: string, baked: string | false, runtime: string | bo
   return resolve(entryDir, effective);
 }
 
-/** Whether `dir` is the directory this build precompressed. Both sides resolve at runtime
- *  from `entryDir`, so a relocated build still compares equal. */
+/** Whether `dir` is the directory this build wrote, which precompression and the immutable list
+ *  describe. Both sides resolve at runtime from `entryDir`, so a relocated build still compares equal. */
 function servesThisBuildsOutput(entryDir: string, baked: string | false, dir: string): boolean {
   return typeof baked === "string" && dir === resolve(entryDir, baked);
 }

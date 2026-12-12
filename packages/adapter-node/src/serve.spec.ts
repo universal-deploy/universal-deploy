@@ -1,11 +1,11 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { createBuilder, type Plugin } from "vite";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { node } from "./vite.js";
 
 const execFileAsync = promisify(execFile);
@@ -153,4 +153,67 @@ describe("built node entry", () => {
       blocker.close();
     }
   });
+});
+
+const staticEntry = `
+export default {
+  port: 0,
+  hostname: "127.0.0.1",
+  silent: true,
+  fetch: () => new Response(null, { status: 404 }),
+  async onReady(server) {
+    const checks = process.argv.slice(2).map(async (path) => {
+      const res = await fetch(new URL(path, server.url), { method: "HEAD" });
+      return [res.status, res.headers.get("cache-control")];
+    });
+    console.log(JSON.stringify(await Promise.all(checks)));
+    await server.close(true);
+  },
+};
+`;
+
+it.each([true, false])("serves static files (immutable flag present = %s)", async (immutable) => {
+  const root = await mkdtemp(join(tmpdir(), "ud-node-cache-"));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const entry = join(root, "entry.js");
+  await writeFile(entry, staticEntry);
+  await writeFile(join(root, "package.json"), JSON.stringify({ type: "module" }));
+  await writeFile(join(root, "index.html"), '<script type="module">console.log("client output");</script>');
+  await mkdir(join(root, "public"));
+  await writeFile(join(root, "public", "robots.txt"), "User-agent: *");
+
+  let clientFile: string | undefined;
+  const plugins = node();
+  const entryPlugin = plugins.find((plugin) => plugin.name === "ud:node:entry");
+  if (!entryPlugin) throw new Error("Missing node entry plugin");
+  const writeBundle = entryPlugin.writeBundle;
+  entryPlugin.writeBundle = function (options, bundle) {
+    if (this.environment.config.consumer === "client") {
+      const chunk = Object.values(bundle).find((output) => output.type === "chunk" && output.isEntry);
+      if (!chunk) throw new Error("Missing client chunk");
+      clientFile = chunk.fileName;
+      // Simulate a bundler that predates the flag.
+      if (!immutable) delete (chunk as { immutable?: boolean }).immutable;
+    }
+    if (typeof writeBundle === "function") return writeBundle.call(this, options, bundle);
+  };
+  const builder = await createBuilder({
+    root,
+    configFile: false,
+    logLevel: "silent",
+    plugins: [fixture(entry), plugins],
+    environments: {
+      client: { build: { outDir: "dist/client" } },
+      ssr: { build: { outDir: "dist/server" }, resolve: { noExternal: true } },
+    },
+  });
+  await builder.buildApp();
+  expect(clientFile).toMatch(/^assets\/.+-[\w-]+\.js$/);
+  const args = [join(root, "dist/server/index.js"), `/${clientFile}`, "/robots.txt", "/"];
+  const { stdout } = await execFileAsync(process.execPath, args, { timeout: 4_000 });
+  expect(JSON.parse(stdout)).toEqual([
+    [200, immutable ? "max-age=31536000, immutable" : null],
+    [200, null],
+    [200, null],
+  ]);
 });

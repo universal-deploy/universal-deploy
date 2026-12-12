@@ -1,5 +1,8 @@
 Wraps `@universal-deploy/store` entries with [srvx](https://srvx.h3.dev/).
 
+Build files marked as content-hashed are served with a one-year `Cache-Control: max-age=31536000, immutable` header.
+A server middleware can override the header on the response returned by `await next()`.
+
 ## `precompress`
 
 Off by default. Emits `.br`/`.gz` beside eligible static assets at build time and serves those

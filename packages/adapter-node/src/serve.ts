@@ -2,7 +2,8 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Fetchable } from "@universal-deploy/store";
 import { type FetchHandler, type Server, type ServerMiddleware, serve as serveSrvx } from "srvx";
-import { type ResolvedStaticOptions, resolveStaticOptions } from "./static-options.js";
+import type { StaticMiddlewareOptions } from "srvx/static";
+import { resolveStaticOptions } from "./static-options.js";
 
 let server: Server | undefined;
 
@@ -29,24 +30,41 @@ async function startServer() {
     runtimeStatic,
     // @ts-expect-error replaced by node plugin
     encodings: __UD_ENCODINGS__,
+    // @ts-expect-error replaced by node plugin
+    immutableFiles: __UD_IMMUTABLE__,
   });
 
   // srvx 0.12 renamed `serveStatic` to `staticMiddleware` (same options shape).
   // Support both so the built server works against srvx 0.11 and 0.12+ alike. Only one
   // name exists in the installed srvx's types, hence the cast to a both-optional shape.
   const staticMod = (await import("srvx/static")) as unknown as {
-    staticMiddleware?: (options: ResolvedStaticOptions) => ServerMiddleware;
-    serveStatic?: (options: ResolvedStaticOptions) => ServerMiddleware;
+    staticMiddleware?: (options: StaticMiddlewareOptions) => ServerMiddleware;
+    serveStatic?: (options: StaticMiddlewareOptions) => ServerMiddleware;
   };
   const createStatic = staticMod.staticMiddleware ?? staticMod.serveStatic;
+  let staticMiddleware: ServerMiddleware | undefined;
+  if (staticOptions && createStatic) {
+    const { immutableFiles, ...srvxOptions } = staticOptions;
+    const plain = createStatic(srvxOptions);
+    staticMiddleware = plain;
+    if (immutableFiles) {
+      const hashed = createStatic({ ...srvxOptions, maxAge: 31536000, immutable: true });
+      staticMiddleware = (req, next) => {
+        let pathname: string;
+        try {
+          pathname = decodeURI(new URL(req.url).pathname.slice(1));
+        } catch {
+          return plain(req, next);
+        }
+        return (immutableFiles.has(pathname) ? hashed : plain)(req, next);
+      };
+    }
+  }
 
   server = serveSrvx({
     ...userServerEntry,
     gracefulShutdown: userServerEntry.gracefulShutdown ?? false,
-    middleware: [
-      ...(userServerEntry.middleware ?? []),
-      ...(staticOptions && createStatic ? [createStatic(staticOptions)] : []),
-    ],
+    middleware: [...(userServerEntry.middleware ?? []), ...(staticMiddleware ? [staticMiddleware] : [])],
     manual: true,
   });
 
