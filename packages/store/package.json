@@ -34,6 +34,6 @@
   "files": [
     "dist/"
   ],
-  "repository": "github:photon-js/universal-deploy",
+  "repository": "github:universal-deploy/universal-deploy",
   "license": "MIT"
 }
