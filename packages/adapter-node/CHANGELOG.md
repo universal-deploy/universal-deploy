@@ -1,5 +1,11 @@
 # @universal-deploy/node
 
+## 0.1.16
+
+### Patch Changes
+
+- 849346d: Serve build files marked as content-hashed with `Cache-Control: max-age=31536000, immutable`.
+
 ## 0.1.15
 
 ### Patch Changes
