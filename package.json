@@ -21,13 +21,13 @@
     "========= Only allow pnpm; forbid yarn & npm": "",
     "preinstall": "npx only-allow pnpm",
     "========= Release": "",
-    "release": "pnpm run build && changeset version && pnpm i && pnpm publish -r --no-git-checks",
-    "release:beta": "changeset pre enter beta && changeset version && pnpm publish -r --no-git-checks --tag beta"
+    "// Run by the Release workflow to open the version pull request": "",
+    "version-packages": "changeset version && pnpm i --lockfile-only && pnpm run format"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.7",
     "@brillout/test-e2e": "^0.6.23",
-    "@changesets/cli": "^2.31.1",
+    "@changesets/cli": "^3.2.0",
     "@vikejs/biome-config": "^2.0.1",
     "playwright": "^1.62.1"
   },
